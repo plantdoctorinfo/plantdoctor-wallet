@@ -1,3 +1,4 @@
+import { mediaManager } from 'wix-media-backend';
 import { getSecret } from 'wix-secrets-backend';
 import { fetch } from 'wix-fetch';
 
@@ -34,4 +35,46 @@ export async function testDiagnosis(symptoms) {
   const data = await response.json();
 
   return data.choices[0].message.content;
+}
+export async function testDiagnosisWithImage(symptoms, imageUrl) {  
+    const publicImageUrl = await mediaManager.getDownloadUrl(imageUrl);
+    console.log("PUBLIC IMAGE URL:", publicImageUrl);
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+            "Authorization": `Bearer ${await getSecret("OPENAI_API_KEY")}`,
+            "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+            model: "gpt-4o-mini",
+            messages: [
+                {
+                    role: "system",
+                    content: "Είσαι γεωπόνος του PlantDoctor. Δίνεις πιθανές αιτίες, πρακτικές οδηγίες και προτείνεις επιβεβαίωση από γεωπόνο όπου χρειάζεται."
+                },
+                {
+                    role: "user",
+                    content: [
+                        {
+                            type: "text",
+                            text: `Περιγραφή χρήστη: ${symptoms || "Δεν δόθηκε περιγραφή."}`
+                        },
+                        {
+                            type: "image_url",
+                            image_url: {
+                                url: publicImageUrl
+                            }
+                        }
+                    ]
+                }
+            ],
+            max_tokens: 800
+        })
+    });
+
+     const data = await response.json();
+
+     console.log("OPENAI RESPONSE:", JSON.stringify(data, null, 2));
+
+     return data.choices[0].message.content;
 }
