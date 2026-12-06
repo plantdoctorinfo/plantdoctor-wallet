@@ -1,4 +1,4 @@
-import { testDiagnosisWithImage } from 'backend/plantDiagnosis';
+import { diagnosePhotoForReview } from 'backend/plantDiagnosis';
 import wixLocation from 'wix-location-frontend';
 import { session } from 'wix-storage-frontend';
 
@@ -59,13 +59,17 @@ function setupPhotoDiagnosisCard() {
                     throw new Error('Photo upload returned no file URL.');
                 }
 
-                const diagnosis = await testDiagnosisWithImage('', photo.fileUrl);
+                const { diagnosis, receipt } = await diagnosePhotoForReview(photo.fileUrl);
                 if (typeof diagnosis !== 'string' || !diagnosis.trim()) {
                     throw new Error('Photo diagnosis returned no result.');
                 }
 
                 try {
                     session.setItem('plantdoctor.photoDiagnosis', diagnosis);
+                    session.removeItem('plantdoctor.reviewReceipt');
+                    if (receipt) {
+                        session.setItem('plantdoctor.reviewReceipt', JSON.stringify(receipt));
+                    }
                     wixLocation.to('/apotelesma-diagnosis');
                     result.text = originalDescription;
                 } catch {

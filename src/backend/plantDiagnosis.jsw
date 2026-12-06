@@ -1,3 +1,5 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
+import wixData from 'wix-data';
 import { mediaManager } from 'wix-media-backend';
 import { getSecret } from 'wix-secrets-backend';
 import { fetch } from 'wix-fetch';
@@ -38,7 +40,6 @@ export async function testDiagnosis(symptoms) {
 }
 export async function testDiagnosisWithImage(symptoms, imageUrl) {  
     const publicImageUrl = await mediaManager.getDownloadUrl(imageUrl);
-    console.log("PUBLIC IMAGE URL:", publicImageUrl);
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
@@ -96,7 +97,85 @@ export async function testDiagnosisWithImage(symptoms, imageUrl) {
 
      const data = await response.json();
 
-     console.log("OPENAI RESPONSE:", JSON.stringify(data, null, 2));
-
      return data.choices[0].message.content;
+}
+const reviewCollection = 'PlantDiagnosisReviews';
+const receiptLifetimeMs = 60 * 60 * 1000;
+
+export async function diagnosePhotoForReview(imageUrl) {
+    if (!isWixImage(imageUrl)) {
+        throw new Error('Invalid plant photo reference.');
+    }
+
+    const diagnosis = await testDiagnosisWithImage('', imageUrl);
+    const payload = JSON.stringify({
+        id: randomUUID(),
+        issuedAt: Date.now(),
+        photo: imageUrl,
+        diagnosis
+    });
+
+    try {
+        return { diagnosis, receipt: { payload, signature: await signReceipt(payload) } };
+    } catch {
+        // Keep photo diagnosis available if the optional review service is down.
+        return { diagnosis };
+    }
+}
+
+export async function submitPlantDiagnosisReview(receipt, contact) {
+    if (typeof receipt?.payload !== 'string' || receipt.payload.length > 20000 ||
+        typeof receipt.signature !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.signature)) {
+        throw new Error('Invalid review receipt.');
+    }
+
+    const expected = await signReceipt(receipt.payload);
+    if (!timingSafeEqual(Buffer.from(receipt.signature, 'hex'), Buffer.from(expected, 'hex'))) {
+        throw new Error('Invalid review receipt.');
+    }
+
+    const { id, issuedAt, photo, diagnosis } = JSON.parse(receipt.payload);
+    if (Date.now() - issuedAt > receiptLifetimeMs || !isWixImage(photo) ||
+        typeof diagnosis !== 'string' || !diagnosis.trim()) {
+        throw new Error('Expired or incomplete review receipt.');
+    }
+
+    if (typeof contact !== 'string' || contact.length > 254) {
+        throw new Error('Invalid contact field.');
+    }
+    const contactValue = contact.trim();
+    if (contactValue && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactValue) &&
+        !/^\+?[\d ().-]{7,26}$/.test(contactValue)) {
+        throw new Error('Invalid contact field.');
+    }
+
+    try {
+        await wixData.insert(reviewCollection, {
+            _id: id,
+            title: 'Έλεγχος φωτογραφικής διάγνωσης',
+            photo,
+            aiResponse: diagnosis,
+            contact: contactValue
+        }, { suppressAuth: true });
+    } catch (error) {
+        const previous = await wixData.get(reviewCollection, id, {
+            suppressAuth: true,
+            consistentRead: true
+        }).catch(() => undefined);
+        if (!previous) {
+            throw error;
+        }
+    }
+
+    return { submitted: true };
+}
+
+async function signReceipt(payload) {
+    const key = await getSecret('PLANT_DIAGNOSIS_REVIEW_KEY');
+    return createHmac('sha256', key).update(payload).digest('hex');
+}
+
+function isWixImage(value) {
+    return typeof value === 'string' && value.length < 2048 &&
+        /^wix:image:\/\/v1\/[\w~.-]+\//.test(value);
 }
