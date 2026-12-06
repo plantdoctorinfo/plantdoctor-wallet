@@ -1,4 +1,6 @@
 import { testDiagnosisWithImage } from 'backend/plantDiagnosis';
+import wixLocation from 'wix-location-frontend';
+import { session } from 'wix-storage-frontend';
 
 const photoUploadId = 'cardPhotoUpload';
 
@@ -36,6 +38,10 @@ function setupPhotoDiagnosisCard() {
 
         const upload = $item(`#${photoUploadId}`);
         const result = $item('#text35');
+        const originalDescription = result.text;
+        if (wixLocation.query.diagnosis === 'new') {
+            $item('#text35').scrollTo();
+        }
         let analyzing = false;
 
         upload.onChange(async () => {
@@ -53,7 +59,18 @@ function setupPhotoDiagnosisCard() {
                     throw new Error('Photo upload returned no file URL.');
                 }
 
-                result.text = await testDiagnosisWithImage('', photo.fileUrl);
+                const diagnosis = await testDiagnosisWithImage('', photo.fileUrl);
+                if (typeof diagnosis !== 'string' || !diagnosis.trim()) {
+                    throw new Error('Photo diagnosis returned no result.');
+                }
+
+                try {
+                    session.setItem('plantdoctor.photoDiagnosis', diagnosis);
+                    wixLocation.to('/apotelesma-diagnosis');
+                    result.text = originalDescription;
+                } catch {
+                    result.text = diagnosis;
+                }
             } catch (error) {
                 console.error('Αποτυχία φωτογραφικής διάγνωσης:', error);
                 result.text = 'Η φωτογραφία δεν αναλύθηκε. Δοκίμασε ξανά με μια καθαρή φωτογραφία του φυτού.';
