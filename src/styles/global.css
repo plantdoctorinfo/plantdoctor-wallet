@@ -5,3 +5,38 @@
  .box {
    /* To learn more about CSS classes, visit https://wix.to/bnrepmb. Write your CSS here: */
 } 
+
+/* Keep the cover and heading visible under the native photo selector. */
+.plant-photo-card-picker {
+  position: absolute !important;
+  inset: 0 0 auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  height: min(100%, 300px) !important;
+  margin: 0 !important;
+  z-index: 4 !important;
+  pointer-events: none;
+}
+
+.plant-photo-card-picker > div [role="button"]:first-of-type {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: transparent !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.plant-photo-card-picker :is(.upload-button__icon, .upload-button__label, .wixui-upload-button__icon, .wixui-upload-button__label, label),
+.plant-photo-card-picker > div > :last-child:not([role="button"]) {
+  opacity: 0;
+}
+
+.plant-photo-card-picker > div [role="button"]:focus-visible {
+  outline: 3px solid #315e42;
+  outline-offset: -3px;
+}
