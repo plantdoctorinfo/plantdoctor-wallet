@@ -1,3 +1,4 @@
+import { submitPlantDiagnosisReview } from 'backend/plantDiagnosis';
 import { session } from 'wix-storage-frontend';
 import wixLocation from 'wix-location-frontend';
 import wixWindow from 'wix-window-frontend';
@@ -25,6 +26,7 @@ $w.onReady(() => {
     const home = escapeHtml(`${wixLocation.baseUrl}/?diagnosis=new`);
     const retry = `<p style="font-size:17px;line-height:1.7"><a href="${home}" target="_self" style="color:${headingColor};font-weight:bold;text-decoration:underline">Νέα φωτογραφία</a></p>`;
     $w('#text46').html = [title, content, retry].join('<p><br></p>');
+    setupAgronomistReview();
 });
 
 function formatDiagnosis(diagnosis) {
@@ -103,4 +105,46 @@ function escapeHtml(value) {
     return value.replace(/[&<>"']/g, character => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     })[character]);
+}
+
+function setupAgronomistReview() {
+    const section = $w('#agronomistReviewSection');
+    const form = $w('#agronomistReviewForm');
+    let receipt;
+    try {
+        receipt = JSON.parse(session.getItem('plantdoctor.reviewReceipt') || 'null');
+    } catch {
+        // An older result can still be read without opening the submission form.
+    }
+
+    if (!receipt || !$w('#text46').text) {
+        section.collapse();
+        return;
+    }
+
+    let submitting = false;
+    let submitted = false;
+    form.onMessage(async ({ data }) => {
+        if (data?.type === 'review-ready') {
+            form.postMessage({ type: 'review-enabled', submitted });
+            return;
+        }
+
+        if (data?.type !== 'review-submit' || submitting || submitted) {
+            return;
+        }
+
+        submitting = true;
+        try {
+            await submitPlantDiagnosisReview(receipt, data.contact);
+            submitted = true;
+            form.postMessage({ type: 'review-sent' });
+        } catch {
+            form.postMessage({ type: 'review-failed' });
+        } finally {
+            submitting = false;
+        }
+    });
+
+    section.expand();
 }
