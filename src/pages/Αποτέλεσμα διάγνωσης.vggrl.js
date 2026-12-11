@@ -1,4 +1,4 @@
-import { submitPlantDiagnosisReview } from 'backend/plantDiagnosis';
+import { diagnosePhotoForReview, submitPlantDiagnosisReview } from 'backend/plantDiagnosis';
 import { session } from 'wix-storage-frontend';
 import wixLocation from 'wix-location-frontend';
 import wixWindow from 'wix-window-frontend';
@@ -11,22 +11,84 @@ $w.onReady(() => {
         return;
     }
 
-    let diagnosis;
-    try {
-        diagnosis = session.getItem('plantdoctor.photoDiagnosis');
-    } catch {
-        // Visitors can still return to the photo picker if storage is unavailable.
-    }
-
+    const result = $w('#text46');
+    const upload = $w('UploadButton').find(element => element.id === 'uploadButton1');
     const titleSize = wixWindow.formFactor === 'Mobile' ? 29 : 38;
     const title = `<h1 style="font-size:${titleSize}px;font-weight:bold;color:${headingColor};line-height:1.2">Αποτέλεσμα διάγνωσης</h1>`;
-    const content = diagnosis
-        ? formatDiagnosis(diagnosis)
-        : paragraph('Επίλεξε μια φωτογραφία από την αρχική σελίδα για να δεις τη διάγνωση εδώ.');
-    const home = escapeHtml(`${wixLocation.baseUrl}/?diagnosis=new`);
-    const retry = `<p style="font-size:17px;line-height:1.7"><a href="${home}" target="_self" style="color:${headingColor};font-weight:bold;text-decoration:underline">Νέα φωτογραφία</a></p>`;
-    $w('#text46').html = [title, content, retry].join('<p><br></p>');
-    setupAgronomistReview();
+    let diagnosis;
+    let receipt;
+    try {
+        diagnosis = session.getItem('plantdoctor.photoDiagnosis');
+        receipt = JSON.parse(session.getItem('plantdoctor.reviewReceipt') || 'null');
+    } catch {
+        // The photo picker remains available when session storage cannot be read.
+    }
+
+    function renderResult(currentDiagnosis, notice) {
+        const content = currentDiagnosis
+            ? formatDiagnosis(currentDiagnosis)
+            : paragraph('Επίλεξε μια φωτογραφία φυτού για να δεις τη διάγνωση εδώ.');
+        const blocks = [title, content];
+        if (!upload) {
+            const home = escapeHtml(`${wixLocation.baseUrl}/?diagnosis=new`);
+            blocks.push(`<p><a href="${home}" target="_self">Νέα φωτογραφία</a></p>`);
+        }
+        if (notice) {
+            blocks.push(paragraph(notice));
+        }
+        result.html = blocks.join('<p><br></p>');
+    }
+
+    renderResult(diagnosis);
+    const updateReview = setupAgronomistReview();
+    updateReview(diagnosis ? receipt : null);
+    if (!upload) {
+        return;
+    }
+
+    let analyzing = false;
+
+    upload.onChange(async () => {
+        if (analyzing || upload.value.length === 0) {
+            return;
+        }
+
+        analyzing = true;
+        renderResult(diagnosis, 'Γίνεται διάγνωση από τη φωτογραφία…');
+        try {
+            await upload.disable();
+            const [photo] = await upload.uploadFiles();
+            if (!photo?.fileUrl) {
+                throw new Error('Photo upload returned no file URL.');
+            }
+
+            const next = await diagnosePhotoForReview(photo.fileUrl);
+            if (typeof next.diagnosis !== 'string' || !next.diagnosis.trim()) {
+                throw new Error('Photo diagnosis returned no result.');
+            }
+
+            diagnosis = next.diagnosis;
+            updateReview(next.receipt);
+            renderResult(diagnosis);
+            try {
+                session.removeItem('plantdoctor.reviewReceipt');
+                session.setItem('plantdoctor.photoDiagnosis', diagnosis);
+                if (next.receipt) {
+                    session.setItem('plantdoctor.reviewReceipt', JSON.stringify(next.receipt));
+                }
+            } catch {
+                // The new result is already available on this page.
+            }
+            result.scrollTo().catch(() => {});
+        } catch (error) {
+            console.error('Αποτυχία φωτογραφικής διάγνωσης:', error);
+            renderResult(diagnosis, 'Η φωτογραφία δεν αναλύθηκε. Δοκίμασε ξανά με μια καθαρή φωτογραφία του φυτού.');
+        } finally {
+            upload.reset();
+            analyzing = false;
+            await upload.enable();
+        }
+    });
 });
 
 function formatDiagnosis(diagnosis) {
@@ -110,41 +172,45 @@ function escapeHtml(value) {
 function setupAgronomistReview() {
     const section = $w('#agronomistReviewSection');
     const form = $w('#agronomistReviewForm');
-    let receipt;
-    try {
-        receipt = JSON.parse(session.getItem('plantdoctor.reviewReceipt') || 'null');
-    } catch {
-        // An older result can still be read without opening the submission form.
-    }
+    let current;
 
-    if (!receipt || !$w('#text46').text) {
-        section.collapse();
-        return;
-    }
-
-    let submitting = false;
-    let submitted = false;
     form.onMessage(async ({ data }) => {
+        const review = current;
+        if (!review) {
+            return;
+        }
         if (data?.type === 'review-ready') {
-            form.postMessage({ type: 'review-enabled', submitted });
+            form.postMessage({ type: 'review-enabled', submitted: review.submitted });
+            return;
+        }
+        if (data?.type !== 'review-submit' || review.submitting || review.submitted) {
             return;
         }
 
-        if (data?.type !== 'review-submit' || submitting || submitted) {
-            return;
-        }
-
-        submitting = true;
+        review.submitting = true;
         try {
-            await submitPlantDiagnosisReview(receipt, data.contact);
-            submitted = true;
-            form.postMessage({ type: 'review-sent' });
+            await submitPlantDiagnosisReview(review.receipt, data.contact);
+            review.submitted = true;
+            if (current === review) {
+                form.postMessage({ type: 'review-sent' });
+            }
         } catch {
-            form.postMessage({ type: 'review-failed' });
+            if (current === review) {
+                form.postMessage({ type: 'review-failed' });
+            }
         } finally {
-            submitting = false;
+            review.submitting = false;
         }
     });
 
-    section.expand();
+    return receipt => {
+        if (!receipt) {
+            current = undefined;
+            section.collapse();
+            return;
+        }
+        current = { receipt, submitting: false, submitted: false };
+        section.expand();
+        form.postMessage({ type: 'review-enabled', submitted: false });
+    };
 }
