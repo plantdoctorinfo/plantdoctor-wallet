@@ -40,3 +40,28 @@
   outline: 3px solid #315e42;
   outline-offset: -3px;
 }
+
+/* Photo diagnosis waiting indicator. */
+.plant-photo-diagnosis-loading p:last-child::after {
+    content: "";
+    display: inline-block;
+    width: 0.85em;
+    height: 0.85em;
+    margin-inline-start: 0.5em;
+    vertical-align: -0.08em;
+    box-sizing: border-box;
+    border: 0.12em solid currentColor;
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+    animation: plant-photo-diagnosis-spin 0.75s linear infinite;
+}
+
+@keyframes plant-photo-diagnosis-spin {
+    to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .plant-photo-diagnosis-loading p:last-child::after {
+        animation: none;
+    }
+}
