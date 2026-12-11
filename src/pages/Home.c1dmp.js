@@ -50,9 +50,9 @@ function setupPhotoDiagnosisCard() {
             }
 
             analyzing = true;
-            result.text = 'Γίνεται διάγνωση από τη φωτογραφία…';
-
             try {
+                result.text = 'Γίνεται διάγνωση από τη φωτογραφία…';
+                result.customClassList.add('plant-photo-diagnosis-loading');
                 await upload.disable();
                 const [photo] = await upload.uploadFiles();
                 if (!photo?.fileUrl) {
@@ -79,6 +79,7 @@ function setupPhotoDiagnosisCard() {
                 console.error('Αποτυχία φωτογραφικής διάγνωσης:', error);
                 result.text = 'Η φωτογραφία δεν αναλύθηκε. Δοκίμασε ξανά με μια καθαρή φωτογραφία του φυτού.';
             } finally {
+                result.customClassList.remove('plant-photo-diagnosis-loading');
                 upload.reset();
                 await upload.enable();
                 analyzing = false;
