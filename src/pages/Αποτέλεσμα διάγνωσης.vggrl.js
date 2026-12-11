@@ -1,4 +1,4 @@
-import { diagnosePhotoForReview, submitPlantDiagnosisReview } from 'backend/plantDiagnosis';
+import { diagnosePhotoForReview, rediagnosePhotoWithDetails, submitPlantDiagnosisReview } from 'backend/plantDiagnosis';
 import { session } from 'wix-storage-frontend';
 import wixLocation from 'wix-location-frontend';
 import wixWindow from 'wix-window-frontend';
@@ -13,6 +13,7 @@ $w.onReady(() => {
 
     const result = $w('#text46');
     const upload = $w('UploadButton').find(element => element.id === 'uploadButton1');
+    const detailsForm = $w('HtmlComponent').find(element => element.id === 'diagnosisDetailsForm');
     const titleSize = wixWindow.formFactor === 'Mobile' ? 29 : 38;
     const title = `<h1 style="font-size:${titleSize}px;font-weight:bold;color:${headingColor};line-height:1.2">Αποτέλεσμα διάγνωσης</h1>`;
     let diagnosis;
@@ -42,40 +43,82 @@ $w.onReady(() => {
     renderResult(diagnosis);
     const updateReview = setupAgronomistReview();
     updateReview(diagnosis ? receipt : null);
-    if (!upload) {
-        return;
+    let analyzing = false;
+    let detailsStatus = {};
+
+    function updateDetails(status = {}) {
+        detailsStatus = status;
+        detailsForm?.postMessage({
+            type: 'details-state',
+            available: Boolean(diagnosis && receipt),
+            busy: analyzing,
+            ...detailsStatus
+        });
     }
 
-    let analyzing = false;
+    if (detailsForm) {
+        if (diagnosis && receipt) {
+            detailsForm.expand();
+        } else {
+            detailsForm.collapse();
+        }
+        detailsForm.onMessage(async ({ data }) => {
+            if (data?.type === 'details-ready') {
+                updateDetails(detailsStatus);
+                return;
+            }
+            if (data?.type !== 'details-submit' || analyzing || !receipt || !diagnosis ||
+                typeof data.description !== 'string' || data.description.length > 600 || !data.description.trim()) {
+                updateDetails(detailsStatus);
+                return;
+            }
+            await runDiagnosis(() => rediagnosePhotoWithDetails(receipt, data.description), true);
+        });
+        updateDetails();
+    }
 
-    upload.onChange(async () => {
+    upload?.onChange(async () => {
         if (analyzing || upload.value.length === 0) {
             return;
         }
-
-        analyzing = true;
-        try {
-            renderResult(diagnosis, 'Γίνεται διάγνωση από τη φωτογραφία…');
-            result.customClassList.add('plant-photo-diagnosis-loading');
-            await upload.disable();
+        await runDiagnosis(async () => {
             const [photo] = await upload.uploadFiles();
             if (!photo?.fileUrl) {
                 throw new Error('Photo upload returned no file URL.');
             }
+            return diagnosePhotoForReview(photo.fileUrl);
+        }, false);
+    });
 
-            const next = await diagnosePhotoForReview(photo.fileUrl);
+    async function runDiagnosis(requestDiagnosis, withDetails) {
+        analyzing = true;
+        const pending = withDetails ? 'Γίνεται επανεξέταση…' : 'Γίνεται διάγνωση από τη φωτογραφία…';
+        let formStatus = {};
+        try {
+            renderResult(diagnosis, pending);
+            result.customClassList.add('plant-photo-diagnosis-loading');
+            updateDetails({ message: pending });
+            await upload?.disable();
+            const next = await requestDiagnosis();
             if (typeof next.diagnosis !== 'string' || !next.diagnosis.trim()) {
                 throw new Error('Photo diagnosis returned no result.');
             }
 
             diagnosis = next.diagnosis;
-            updateReview(next.receipt);
+            receipt = next.receipt;
+            updateReview(receipt);
             renderResult(diagnosis);
+            if (receipt) {
+                detailsForm?.expand();
+            } else {
+                detailsForm?.collapse();
+            }
+            formStatus = withDetails ? { message: 'Η διάγνωση ενημερώθηκε.' } : { reset: true };
             try {
                 session.removeItem('plantdoctor.reviewReceipt');
                 session.setItem('plantdoctor.photoDiagnosis', diagnosis);
-                if (next.receipt) {
-                    session.setItem('plantdoctor.reviewReceipt', JSON.stringify(next.receipt));
+                if (receipt) {
+                    session.setItem('plantdoctor.reviewReceipt', JSON.stringify(receipt));
                 }
             } catch {
                 // The new result is already available on this page.
@@ -83,14 +126,22 @@ $w.onReady(() => {
             result.scrollTo().catch(() => {});
         } catch (error) {
             console.error('Αποτυχία φωτογραφικής διάγνωσης:', error);
-            renderResult(diagnosis, 'Η φωτογραφία δεν αναλύθηκε. Δοκίμασε ξανά με μια καθαρή φωτογραφία του φυτού.');
+            if (withDetails) {
+                formStatus = { message: 'Η επανεξέταση απέτυχε. Δοκίμασε ξανά ή επίλεξε νέα φωτογραφία αν έχει λήξει η συνεδρία.', error: true };
+                renderResult(diagnosis);
+            } else {
+                renderResult(diagnosis, 'Η φωτογραφία δεν αναλύθηκε. Δοκίμασε ξανά με μια καθαρή φωτογραφία του φυτού.');
+            }
         } finally {
             result.customClassList.remove('plant-photo-diagnosis-loading');
-            upload.reset();
+            if (!withDetails) {
+                upload?.reset();
+            }
             analyzing = false;
-            await upload.enable();
+            updateDetails(formStatus);
+            await upload?.enable();
         }
-    });
+    }
 });
 
 function formatDiagnosis(diagnosis) {
