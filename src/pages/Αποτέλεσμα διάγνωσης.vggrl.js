@@ -54,8 +54,9 @@ $w.onReady(() => {
         }
 
         analyzing = true;
-        renderResult(diagnosis, 'Γίνεται διάγνωση από τη φωτογραφία…');
         try {
+            renderResult(diagnosis, 'Γίνεται διάγνωση από τη φωτογραφία…');
+            result.customClassList.add('plant-photo-diagnosis-loading');
             await upload.disable();
             const [photo] = await upload.uploadFiles();
             if (!photo?.fileUrl) {
@@ -84,6 +85,7 @@ $w.onReady(() => {
             console.error('Αποτυχία φωτογραφικής διάγνωσης:', error);
             renderResult(diagnosis, 'Η φωτογραφία δεν αναλύθηκε. Δοκίμασε ξανά με μια καθαρή φωτογραφία του φυτού.');
         } finally {
+            result.customClassList.remove('plant-photo-diagnosis-loading');
             upload.reset();
             analyzing = false;
             await upload.enable();
