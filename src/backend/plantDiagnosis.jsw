@@ -108,37 +108,29 @@ export async function diagnosePhotoForReview(imageUrl) {
     }
 
     const diagnosis = await testDiagnosisWithImage('', imageUrl);
-    const payload = JSON.stringify({
-        id: randomUUID(),
-        issuedAt: Date.now(),
-        photo: imageUrl,
-        diagnosis
-    });
-
     try {
-        return { diagnosis, receipt: { payload, signature: await signReceipt(payload) } };
+        return { diagnosis, receipt: await makeDiagnosisReceipt(imageUrl, diagnosis) };
     } catch {
         // Keep photo diagnosis available if the optional review service is down.
         return { diagnosis };
     }
 }
 
+export async function rediagnosePhotoWithDetails(receipt, description) {
+    if (typeof description !== 'string' || description.length > 600 || !description.trim()) {
+        throw new Error('Invalid plant details.');
+    }
+
+    const { photo, issuedAt } = await verifyDiagnosisReceipt(receipt);
+    const diagnosis = await testDiagnosisWithImage(description.trim(), photo);
+    if (typeof diagnosis !== 'string' || !diagnosis.trim()) {
+        throw new Error('Photo diagnosis returned no result.');
+    }
+    return { diagnosis, receipt: await makeDiagnosisReceipt(photo, diagnosis, issuedAt) };
+}
+
 export async function submitPlantDiagnosisReview(receipt, contact) {
-    if (typeof receipt?.payload !== 'string' || receipt.payload.length > 20000 ||
-        typeof receipt.signature !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.signature)) {
-        throw new Error('Invalid review receipt.');
-    }
-
-    const expected = await signReceipt(receipt.payload);
-    if (!timingSafeEqual(Buffer.from(receipt.signature, 'hex'), Buffer.from(expected, 'hex'))) {
-        throw new Error('Invalid review receipt.');
-    }
-
-    const { id, issuedAt, photo, diagnosis } = JSON.parse(receipt.payload);
-    if (Date.now() - issuedAt > receiptLifetimeMs || !isWixImage(photo) ||
-        typeof diagnosis !== 'string' || !diagnosis.trim()) {
-        throw new Error('Expired or incomplete review receipt.');
-    }
+    const { id, photo, diagnosis } = await verifyDiagnosisReceipt(receipt);
 
     if (typeof contact !== 'string' || contact.length > 254) {
         throw new Error('Invalid contact field.');
@@ -168,6 +160,30 @@ export async function submitPlantDiagnosisReview(receipt, contact) {
     }
 
     return { submitted: true };
+}
+
+async function makeDiagnosisReceipt(photo, diagnosis, issuedAt = Date.now()) {
+    const payload = JSON.stringify({ id: randomUUID(), issuedAt, photo, diagnosis });
+    return { payload, signature: await signReceipt(payload) };
+}
+
+async function verifyDiagnosisReceipt(receipt) {
+    if (typeof receipt?.payload !== 'string' || receipt.payload.length > 20000 ||
+        typeof receipt.signature !== 'string' || !/^[a-f0-9]{64}$/.test(receipt.signature)) {
+        throw new Error('Invalid review receipt.');
+    }
+
+    const expected = await signReceipt(receipt.payload);
+    if (!timingSafeEqual(Buffer.from(receipt.signature, 'hex'), Buffer.from(expected, 'hex'))) {
+        throw new Error('Invalid review receipt.');
+    }
+
+    const { id, issuedAt, photo, diagnosis } = JSON.parse(receipt.payload);
+    if (!Number.isFinite(issuedAt) || Date.now() - issuedAt > receiptLifetimeMs || !isWixImage(photo) ||
+        typeof id !== 'string' || typeof diagnosis !== 'string' || !diagnosis.trim()) {
+        throw new Error('Expired or incomplete review receipt.');
+    }
+    return { id, issuedAt, photo, diagnosis };
 }
 
 async function signReceipt(payload) {
